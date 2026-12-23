@@ -2,7 +2,7 @@ name: update
 
 # Weekly: when Apptainer has a new release, move versions.env to the newest releases, build and test
 # that commit on both architectures, and only when everything passes put it on main and publish it.
-# A new libfuse or fakeroot alone changes nothing. A failed build changes nothing on main.
+# A new libfuse, fakeroot or library alone changes nothing. A failed build changes nothing on main.
 
 on:
   schedule:

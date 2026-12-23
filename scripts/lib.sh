@@ -26,3 +26,20 @@ fetch() {   # fetch <file> <url> <sha256>
 spec_version() {
   sed -n "s/^%global ${1}_version //p" "$SRC/apptainer-$APPTAINER_VERSION/dist/rpm/apptainer.spec.in" | head -1
 }
+
+# The libraries the tools link, and coreutils for stdbuf. Each has <NAME>_VERSION and <NAME>_SHA256 in versions.env.
+LIBS="zlib xz lz4 zstd lzo libseccomp coreutils"
+lib_version() { local v=${1^^}_VERSION; echo "${!v}"; }
+lib_sha256()  { local v=${1^^}_SHA256;  echo "${!v}"; }
+lib_url() {   # lib_url <name> <version>
+  case $1 in
+    zlib)       echo "https://github.com/madler/zlib/releases/download/v$2/zlib-$2.tar.gz" ;;
+    xz)         echo "https://github.com/tukaani-project/xz/releases/download/v$2/xz-$2.tar.gz" ;;
+    lz4)        echo "https://github.com/lz4/lz4/releases/download/v$2/lz4-$2.tar.gz" ;;
+    zstd)       echo "https://github.com/facebook/zstd/releases/download/v$2/zstd-$2.tar.gz" ;;
+    lzo)        echo "https://www.oberhumer.com/opensource/lzo/download/lzo-$2.tar.gz" ;;
+    libseccomp) echo "https://github.com/seccomp/libseccomp/releases/download/v$2/libseccomp-$2.tar.gz" ;;
+    coreutils)  echo "https://ftp.gnu.org/gnu/coreutils/coreutils-$2.tar.xz" ;;
+    *) echo "unknown library $1" >&2; return 1 ;;
+  esac
+}
