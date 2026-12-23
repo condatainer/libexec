@@ -18,10 +18,12 @@ outside=$(for f in $elfs; do
   LD_LIBRARY_PATH="$TREE/lib" ldd "$f" 2>/dev/null | awk '/=> \// {print $3}' | grep -vE "$glibc" | grep -v "^$TREE/" | sed "s|^|$f: |" || true
 done)
 [ -z "$outside" ] || { echo "libraries from the build image, not built from a pinned tarball:"; echo "$outside"; exit 1; } >&2
+# The path is an RPATH, not a RUNPATH: LD_LIBRARY_PATH overrides a RUNPATH, and Apptainer runs itself with the host's
+# library directory in it, as a module system may. An older host libseccomp then stops Apptainer.
 for f in $elfs; do
   strip --strip-unneeded "$f" 2>/dev/null || true
   rel=$(realpath --relative-to="$(dirname "$f")" "$TREE/lib")
-  patchelf --set-rpath "\$ORIGIN/$rel" "$f" 2>/dev/null || true
+  patchelf --force-rpath --set-rpath "\$ORIGIN/$rel" "$f" 2>/dev/null || true
 done
 
 # Each component's license files, and where its source came from.

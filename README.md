@@ -46,7 +46,7 @@ mkdir tree && tar -xzf work/out/libexec-*.tar.gz -C tree
 scripts/smoke.sh tree
 ```
 
-`smoke.sh` starts every binary, checks that the squashfs tools link every bundled compression library, checks the version floors, and checks `--fakeroot` in the root-mapped namespace alone. It builds an AlmaLinux 8 image whose `%post` runs `chown`, which needs the bundled fakeroot to run in the image. With a failing `stdbuf` first on `PATH`, it checks that a file overwritten shorter keeps the new size. It repeats the tests on a copy at another path.
+`smoke.sh` starts every binary, checks that the squashfs tools link every bundled compression library and that `LD_LIBRARY_PATH` does not replace a bundled library, checks the version floors, and checks `--fakeroot` in the root-mapped namespace alone. It builds an AlmaLinux 8 image whose `%post` runs `chown`, which needs the bundled fakeroot to run in the image. With a failing `stdbuf` first on `PATH`, it checks that a file overwritten shorter keeps the new size. It repeats the tests on a copy at another path.
 
 ## Updating the tools
 

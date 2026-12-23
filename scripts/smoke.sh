@@ -32,6 +32,15 @@ check_binaries() {
       esac
     done
   done
+  # LD_LIBRARY_PATH must not replace a bundled library. The copies stand in for the host's, so the host's versions do not decide.
+  local decoy; decoy=$(mktemp -d)
+  cp -P "$t"/lib/*.so* "$decoy/"
+  out=$(find "$t" -type f \( -perm -u+x -o -name '*.so*' \) | while read -r f; do
+    file -b "$f" | grep -q '^ELF' || continue
+    LD_LIBRARY_PATH="$decoy" ldd "$f" 2>/dev/null | grep -qF "$decoy/" && echo "$f" || true
+  done)
+  rm -rf "$decoy"
+  [ -z "$out" ] || fail "LD_LIBRARY_PATH replaces bundled libraries for: $out"
   out=$(env -u LD_PRELOAD "$t/lib/apptainer/bin/stdbuf" -oL env | sed -n 's/^LD_PRELOAD=//p')
   [ "$out" = "$t/lib/apptainer/bin/libstdbuf.so" ] || fail "stdbuf preloads '$out', not the bundled libstdbuf.so"
   return 0
