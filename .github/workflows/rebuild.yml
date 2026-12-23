@@ -1,0 +1,87 @@
+name: rebuild
+
+# By hand: build a published version again with the scripts and library pins now on main, test it on both
+# architectures, and only when everything passes replace the archives of its release.
+# Apptainer and Go stay as the release's tag pins them. The tag does not move, and main does not change.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published version to rebuild, for example 1.6.1
+        type: string
+        required: true
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+concurrency: rebuild-${{ inputs.version }}
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      branch: ${{ steps.commit.outputs.branch }}
+      sha: ${{ steps.commit.outputs.sha }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Pin the Apptainer of that release
+        id: commit
+        run: |
+          version=${VERSION#v}
+          [[ $version =~ ^[0-9]+(\.[0-9]+)+$ ]] || { echo "not a version: $VERSION" >&2; exit 1; }
+          gh release view "v$version" --json tagName >/dev/null
+          git fetch --depth 1 origin "refs/tags/v$version:refs/tags/v$version"
+          mkdir -p work
+          git show "v$version:versions.env" > work/tag.env
+          for key in APPTAINER_VERSION APPTAINER_SHA256 GO_VERSION GO_SHA256_linux_amd64 GO_SHA256_linux_arm64; do
+            line=$(grep "^$key=" work/tag.env)
+            sed -i "s|^$key=.*|$line|" versions.env
+          done
+          [ "$(. ./versions.env; echo "$APPTAINER_VERSION")" = "$version" ] || { echo "v$version does not pin Apptainer $version" >&2; exit 1; }
+          git diff versions.env
+
+          branch="rebuild/apptainer-$version-$GITHUB_RUN_ID"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git add versions.env
+          # Empty when main still pins this version.
+          git commit --allow-empty -m "Rebuild Apptainer $version"
+          # The branch only carries the commit to the build jobs. It is deleted at the end.
+          git push origin "$branch"
+          {
+            echo "branch=$branch"
+            echo "sha=$(git rev-parse HEAD)"
+          } >> "$GITHUB_OUTPUT"
+
+  verify:
+    needs: prepare
+    uses: ./.github/workflows/build.yml
+    with:
+      ref: ${{ needs.prepare.outputs.sha }}
+
+  # A run on another branch only builds and tests.
+  release:
+    needs: [prepare, verify]
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/release.yml
+    with:
+      sha: ${{ needs.prepare.outputs.sha }}
+      replace: true
+
+  cleanup:
+    needs: [prepare, release]
+    if: always() && needs.prepare.outputs.branch != ''
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Delete the branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/${{ needs.prepare.outputs.branch }}" || true

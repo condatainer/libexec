@@ -9,6 +9,7 @@ on:
       - '**.md'
       - .github/dependabot.yml
       - .github/workflows/update.yml
+      - .github/workflows/rebuild.yml
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -69,7 +70,7 @@ jobs:
           mkdir tree && tar -xzf out/libexec-*.tar.gz -C tree
           scripts/smoke.sh tree
 
-  # Runs for a push to main and a manual run on main. The update workflow publishes by itself.
+  # Runs for a push to main and a manual run on main. The update and rebuild workflows publish by themselves.
   release:
     needs: smoke
     if: github.ref == 'refs/heads/main' && inputs.ref == ''

@@ -60,7 +60,17 @@ scripts/smoke.sh tree
 
 The smoke test fails when the pinned e2fsprogs is older than 1.47.3.
 
-`.github/workflows/release.yml` does the publishing. It adds the archives to the release when it exists and creates it otherwise. A manual run of `build` on `main` publishes the current version the same way.
+`.github/workflows/release.yml` does the publishing. It adds the archives to the release when it exists and creates it otherwise. A manual run of `build` on `main` publishes the current version the same way, but does not touch a release that already has both archives.
+
+## Rebuilding a release
+
+`.github/workflows/rebuild.yml` is run by hand on `main`, with a published version such as `1.6.1`, when the scripts or the library pins changed after that version was released.
+
+1. It takes `main` and sets Apptainer and Go to what the tag `v<version>` pins. The scripts, libfuse, fakeroot and the libraries are those of `main`.
+2. It builds and smoke-tests that on `x86_64` and `aarch64`.
+3. When both pass, it replaces the archives of the release and adds a line to the release text with the date and the `main` commit. The tag and `main` do not change. A failed build leaves the release unchanged.
+
+A run on another branch builds and tests without publishing.
 
 ## Archive layout
 

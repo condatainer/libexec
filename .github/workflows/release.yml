@@ -1,7 +1,7 @@
 name: release
 
 # Publishes the bundles of the current run as the release of the Apptainer version in versions.env.
-# Nothing happens when that release already holds the archive of every architecture.
+# Nothing happens when that release already holds the archive of every architecture, unless replace is set.
 
 on:
   workflow_call:
@@ -10,6 +10,10 @@ on:
         description: Commit the bundles were built from
         type: string
         required: true
+      replace:
+        description: Replace the archives the release already holds
+        type: boolean
+        default: false
 
 jobs:
   publish:
@@ -31,7 +35,7 @@ jobs:
           tag="v$APPTAINER_VERSION"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           have=$(gh release view "$tag" --json assets -q '.assets[].name' 2>/dev/null || true)
-          new=false
+          new=${{ inputs.replace }}
           for arch in x86_64 aarch64; do
             grep -qx "libexec-$APPTAINER_VERSION-linux-$arch.tar.gz" <<<"$have" || new=true
           done
@@ -54,6 +58,12 @@ jobs:
           [ -n "$notes" ] || notes="Apptainer bundle for condatainer."
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" out/libexec-* --clobber
+            if [ '${{ inputs.replace }}' = true ]; then
+              # One line says what the archives are now. A later rebuild replaces it.
+              body=$(gh release view "$tag" --json body -q .body | sed '/^Archives rebuilt on /d')
+              printf '%s\n\nArchives rebuilt on %s with the scripts and library pins of %s.\n' "$body" "$(date -u +%F)" "$GITHUB_SHA" > notes.md
+              gh release edit "$tag" --notes-file notes.md
+            fi
           else
             gh release create "$tag" out/libexec-* --target '${{ inputs.sha }}' --title "$tag" --notes "$notes"
           fi
