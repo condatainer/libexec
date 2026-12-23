@@ -6,24 +6,25 @@ TREE=$OUT/tree
 rm -rf "$TREE"; mkdir -p "$OUT"
 cp -a "$PREFIX" "$TREE"
 
-# Nothing here is used at run time: headers and pkg-config files for building against libfuse,
-# the fstab mount helper, man pages and shell completions. Dropping them saves most of the inodes.
-rm -rf "$TREE/include" "$TREE/share" "$TREE/sbin" "$TREE/lib/pkgconfig" "$TREE/lib/libfuse3.so"
+# Nothing here is used at run time: headers, static libraries and pkg-config files for building against
+# the libraries, the fstab mount helper, man pages and shell completions. Dropping them saves most of the inodes.
+rm -rf "$TREE/include" "$TREE/share" "$TREE/sbin" "$TREE/lib/pkgconfig"
+find "$TREE/lib" -maxdepth 1 \( -name '*.a' -o -name '*.la' -o -name '*.so' \) -delete
 
-# Libraries outside glibc that a binary needs are copied into lib/, and every ELF file finds lib/ relative to itself.
+# Every library outside glibc is one built from a pinned tarball, and every ELF file finds lib/ relative to itself.
 glibc='linux-vdso|ld-linux|libc\.so|libm\.so|libdl\.so|libpthread\.so|librt\.so|libresolv\.so|libutil\.so|libnsl\.so|libnss_|libcrypt\.so'
-find "$TREE" -type f \( -perm -u+x -o -name '*.so*' \) | while read -r f; do
-  file -b "$f" | grep -q '^ELF' || continue
-  LD_LIBRARY_PATH="$TREE/lib" ldd "$f" 2>/dev/null | awk '/=> \// {print $3}' | grep -vE "$glibc" | while read -r lib; do
-    case "$lib" in "$TREE"/*) ;; *) cp -n "$lib" "$TREE/lib/" ;; esac
-  done || true
+elfs=$(find "$TREE" -type f \( -perm -u+x -o -name '*.so*' \) -exec sh -c 'file -b "$1" | grep -q "^ELF"' _ {} \; -print)
+outside=$(for f in $elfs; do
+  LD_LIBRARY_PATH="$TREE/lib" ldd "$f" 2>/dev/null | awk '/=> \// {print $3}' | grep -vE "$glibc" | grep -v "^$TREE/" | sed "s|^|$f: |" || true
+done)
+[ -z "$outside" ] || { echo "libraries from the build image, not built from a pinned tarball:"; echo "$outside"; exit 1; } >&2
+for f in $elfs; do
   strip --strip-unneeded "$f" 2>/dev/null || true
   rel=$(realpath --relative-to="$(dirname "$f")" "$TREE/lib")
   patchelf --set-rpath "\$ORIGIN/$rel" "$f" 2>/dev/null || true
 done
 
-# Each component's license files, and where its source came from. A library copied from the image
-# brings the license directory of the package that owns it.
+# Each component's license files, and where its source came from.
 LIC=$TREE/LICENSES; mkdir -p "$LIC"
 copy_licenses() {   # copy_licenses <name> <source dir>
   mkdir -p "$LIC/$1"
@@ -32,16 +33,16 @@ copy_licenses() {   # copy_licenses <name> <source dir>
 for dir in "$SRC"/apptainer-* "$SRC"/fuse-* "$SRC"/fakeroot-* "$SRC"/e2fsprogs-* "$SRC/apptainer-$APPTAINER_VERSION"/{squashfs-tools,squashfuse,fuse-overlayfs}-*/; do
   if [ -d "$dir" ]; then copy_licenses "$(basename "$dir")" "$dir"; fi
 done
-for lib in "$TREE"/lib/*.so*; do
-  if [ ! -f "$lib" ] || [ -L "$lib" ]; then continue; fi
-  pkg=$(rpm -qf "/usr/lib64/$(basename "$lib")" 2>/dev/null) || continue
-  mkdir -p "$LIC/$pkg"; cp -r /usr/share/licenses/"${pkg%%-[0-9]*}"/. "$LIC/$pkg/" 2>/dev/null || true
-done
+for lib in $LIBS; do copy_licenses "$lib-$(lib_version "$lib")" "$SRC/$lib-$(lib_version "$lib")"; done
 {
   echo "Sources of the components in this bundle. Each was built from the tarball below."
   echo "apptainer-$APPTAINER_VERSION  https://github.com/apptainer/apptainer/releases/download/v$APPTAINER_VERSION/  sha256 $APPTAINER_SHA256"
   echo "libfuse-$LIBFUSE_VERSION  https://github.com/libfuse/libfuse/releases/download/fuse-$LIBFUSE_VERSION/  sha256 $LIBFUSE_SHA256"
   echo "fakeroot-$FAKEROOT_VERSION  http://deb.debian.org/debian/pool/main/f/fakeroot/  sha256 $FAKEROOT_SHA256"
+  for lib in $LIBS; do
+    url=$(lib_url "$lib" "$(lib_version "$lib")")
+    echo "$lib-$(lib_version "$lib")  ${url%/*}/  sha256 $(lib_sha256 "$lib")"
+  done
   for f in "$DL"/deps/*.tar.gz "$DL"/e2fsprogs-*.tar.xz; do
     if [ -f "$f" ]; then echo "$(basename "$f")  sha256 $(sha256sum "$f" | cut -d' ' -f1)"; fi
   done

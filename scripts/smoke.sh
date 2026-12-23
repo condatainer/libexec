@@ -21,6 +21,19 @@ check_binaries() {
     ldd "$f" 2>&1 | grep -q 'not found' && echo "$f" || true
   done)
   [ -z "$missing" ] || fail "missing libraries for: $missing"
+  # squashfuse leaves out a compressor whose library it does not find, and then cannot mount images made with it.
+  for f in squashfuse_ll mksquashfs unsquashfs; do
+    out=$(ldd "$t/lib/apptainer/bin/$f")
+    for lib in libz libzstd liblz4 liblzma liblzo2; do
+      p=$(awk -v l="$lib.so." 'index($1, l) == 1 {print $3}' <<<"$out")
+      case $(realpath -e "${p:-/nonexistent}" 2>/dev/null) in
+        "$(realpath "$t")"/lib/"$lib".so.*) ;;
+        *) fail "$f does not link the bundled $lib" ;;
+      esac
+    done
+  done
+  out=$(env -u LD_PRELOAD "$t/lib/apptainer/bin/stdbuf" -oL env | sed -n 's/^LD_PRELOAD=//p')
+  [ "$out" = "$t/lib/apptainer/bin/libstdbuf.so" ] || fail "stdbuf preloads '$out', not the bundled libstdbuf.so"
   return 0
 }
 
@@ -58,8 +71,10 @@ From: $img
 DEF
   apptainer -q build -F --fakeroot "$tmp/post.sif" "$tmp/post.def" >"$tmp/build.log" 2>&1 || { cat "$tmp/build.log" >&2; fail "build --fakeroot with a %post that runs chown failed"; }
 
+  # A stdbuf earlier on PATH that fails: the mount only works when Apptainer runs fuse2fs through the bundled one.
+  mkdir -p "$tmp/path"; printf '#!/bin/sh\nexit 97\n' > "$tmp/path/stdbuf"; chmod +x "$tmp/path/stdbuf"
   truncate -s 64M "$tmp/t.img"; mke2fs -q -t ext3 -F "$tmp/t.img"
-  apptainer -q exec --fakeroot --ignore-fakeroot-command --overlay "$tmp/t.img" "$img" sh -c '
+  PATH="$tmp/path:$PATH" apptainer -q exec --fakeroot --ignore-fakeroot-command --overlay "$tmp/t.img" "$img" sh -c '
     head -c 62383 /dev/urandom > /sh; echo short > /sh
     head -c 62383 /dev/urandom > /cp; echo short > /tmp/s; cp /tmp/s /cp' >/dev/null
   local s

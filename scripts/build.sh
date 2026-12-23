@@ -12,6 +12,11 @@ fetch "fakeroot_$FAKEROOT_VERSION.orig.tar.gz" \
   "http://deb.debian.org/debian/pool/main/f/fakeroot/fakeroot_$FAKEROOT_VERSION.orig.tar.gz" "$FAKEROOT_SHA256"
 go_sha_var=GO_SHA256_linux_$GOARCH
 fetch "go$GO_VERSION.linux-$GOARCH.tar.gz" "https://go.dev/dl/go$GO_VERSION.linux-$GOARCH.tar.gz" "${!go_sha_var}"
+for lib in $LIBS; do
+  url=$(lib_url "$lib" "$(lib_version "$lib")")
+  fetch "${url##*/}" "$url" "$(lib_sha256 "$lib")"
+  rm -rf "${SRC:?}/$lib-$(lib_version "$lib")"; tar -xf "$DL/${url##*/}" -C "$SRC"
+done
 
 for t in "apptainer-$APPTAINER_VERSION" "fuse-$LIBFUSE_VERSION" "fakeroot-$FAKEROOT_VERSION"; do rm -rf "${SRC:?}/$t"; done
 tar -xzf "$DL/apptainer-$APPTAINER_VERSION.tar.gz" -C "$SRC"
@@ -36,6 +41,19 @@ rm -rf "$PREFIX"; mkdir -p "$PREFIX"
 # Run-time library paths are set on the finished binaries by pack.sh, not here: make would expand $ORIGIN.
 export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig" CPPFLAGS="-I$PREFIX/include" LDFLAGS="-L$PREFIX/lib" LD_LIBRARY_PATH="$PREFIX/lib"
 
+# --- the libraries the tools link. The build image has no development package of any of them, so nothing links a system copy.
+lib_cfg=(--prefix="$PREFIX" --libdir="$PREFIX/lib" --disable-static)
+( cd "$SRC/zlib-$ZLIB_VERSION" && ./configure --prefix="$PREFIX" --libdir="$PREFIX/lib" && make -j"$JOBS" && make install )
+( cd "$SRC/xz-$XZ_VERSION"
+  ./configure "${lib_cfg[@]}" --disable-nls --disable-doc --disable-scripts \
+    --disable-xz --disable-xzdec --disable-lzmadec --disable-lzmainfo --disable-lzma-links
+  make -j"$JOBS" && make install )
+( cd "$SRC/lz4-$LZ4_VERSION" && make -C lib -j"$JOBS" BUILD_STATIC=no && make -C lib install BUILD_STATIC=no PREFIX="$PREFIX" LIBDIR="$PREFIX/lib" )
+( cd "$SRC/zstd-$ZSTD_VERSION" && make -C lib -j"$JOBS" lib-mt && make -C lib install-pc install-shared install-includes PREFIX="$PREFIX" LIBDIR="$PREFIX/lib" )
+( cd "$SRC/lzo-$LZO_VERSION" && ./configure "${lib_cfg[@]}" --enable-shared && make -j"$JOBS" && make install )
+( cd "$SRC/libseccomp-$LIBSECCOMP_VERSION" && ./configure "${lib_cfg[@]}" && make -j"$JOBS" && make install )
+rm -f "$PREFIX/bin/scmp_sys_resolver"
+
 # --- libfuse 3 (library only; fusermount3 is built too and stays non-setuid)
 ( cd "$SRC/fuse-$LIBFUSE_VERSION"
   meson setup build --prefix="$PREFIX" --libdir=lib -Dexamples=false -Dtests=false -Duseroot=false -Dudevrulesdir="$PREFIX/etc/udev"
@@ -46,6 +64,8 @@ export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig" CPPFLAGS="-I$PREFIX/include" LDFL
   # --without-suid is explicit because mconfig otherwise tests user namespaces on the build host,
   # and a container on a CI runner does not have them.
   ./mconfig -p "$PREFIX" --libexecdir="$PREFIX/lib" --without-network --without-suid
+  # mconfig leaves seccomp out when its test program does not link.
+  grep -q 'GO_TAGS += seccomp' builddir/Makefile || { echo "Apptainer was configured without seccomp" >&2; exit 1; }
   make -C builddir -j"$JOBS"
   make -C builddir install
 
@@ -64,7 +84,7 @@ fetch "e2fsprogs-$E2FSPROGS_VERSION.tar.xz" \
   "https://www.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v$E2FSPROGS_VERSION/e2fsprogs-$E2FSPROGS_VERSION.tar.xz" "$E2FS_SHA"
 rm -rf "$SRC/e2fsprogs-$E2FSPROGS_VERSION"; tar -xJf "$DL/e2fsprogs-$E2FSPROGS_VERSION.tar.xz" -C "$SRC"
 ( cd "$SRC/e2fsprogs-$E2FSPROGS_VERSION"
-  ./configure --enable-fuse2fs --enable-libuuid --enable-libblkid --disable-nls --disable-fsck --disable-uuidd
+  ./configure --enable-fuse2fs --enable-libuuid --enable-libblkid --disable-nls --disable-fsck --disable-uuidd --without-libarchive
   make -j"$JOBS"
   install -m 0755 misc/fuse2fs misc/mke2fs misc/tune2fs e2fsck/e2fsck debugfs/debugfs resize/resize2fs "$PREFIX/bin/" )
 rm -f "$PREFIX/lib/apptainer/bin/fuse2fs"
@@ -85,6 +105,14 @@ ln -s ../../../bin/fuse2fs "$PREFIX/lib/apptainer/bin/fuse2fs"
   python3 "$ROOT/scripts/patch-fakeroot.py" "$PREFIX/lib/apptainer/bin/fakeroot-sysv" "$ROOT/scripts/fakeroot-args.sh"
   ( cd "$PREFIX/lib/apptainer/lib" && ln -sf "$(ls libfakeroot-*.so | head -1)" libfakeroot-sysv.so )
   rm -rf "$PREFIX/lib/apptainer/share" "$PREFIX"/lib/apptainer/lib/*.la )
+
+# --- stdbuf, which Apptainer runs fuse2fs through. Apptainer searches its internal bin before PATH.
+# Its library is preloaded into fuse2fs, so it is built for the bundle's glibc. stdbuf finds it beside itself.
+( cd "$SRC/coreutils-$COREUTILS_VERSION"
+  # configure refuses to run as root, which the build container is.
+  FORCE_UNSAFE_CONFIGURE=1 ./configure --disable-nls
+  make -j"$JOBS"
+  install -m 0755 src/stdbuf src/libstdbuf.so "$PREFIX/lib/apptainer/bin/" )
 
 # --- tools condatainer resolves itself
 ln -sf ../lib/apptainer/bin/mksquashfs "$PREFIX/bin/mksquashfs"
