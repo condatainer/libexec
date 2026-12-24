@@ -1,4 +1,4 @@
-# CondaTainer libexe Build
+# CondaTainer libexec Build
 
 Builds the Apptainer bundle that [CondaTainer](https://github.com/condatainer/condatainer) installs into its `libexec` directory.
 
